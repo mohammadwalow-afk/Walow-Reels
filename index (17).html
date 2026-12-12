@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c0c10">
+<title>Walow Reels</title>
+<style>
+:root{--bg:#0c0c10;--card:#17171e;--line:#2a2a35;--txt:#f3f1ea;--mute:#9b99a6;--gold:#f5c542}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,"Noto Sans Arabic",sans-serif;line-height:1.6}
+main{max-width:520px;margin:auto;padding:16px 16px 60px}
+h1{margin:6px 0 0;font-size:28px;color:var(--gold)}
+p.sub{margin:0 0 14px;color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:14px;color:var(--mute);margin:8px 0 4px}
+input,textarea,select{width:100%;background:#101016;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px;font:inherit}
+textarea{resize:vertical}
+input.ltr{direction:ltr;text-align:left}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button,a.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;margin-top:12px;font:inherit;font-weight:700;background:var(--gold);color:#141005;text-align:center;text-decoration:none}
+button.ghost{background:transparent;color:var(--gold);border:1px solid var(--gold)}
+button:disabled{opacity:.45}
+summary{font-weight:700}
+#status{white-space:pre-wrap;color:var(--gold);min-height:26px;margin:8px 2px}
+#status.err{color:#ff7b72}
+canvas,video.out{width:100%;max-width:320px;display:block;margin:auto;border-radius:16px;background:#000;aspect-ratio:9/16}
+.hide{display:none}
+.scene{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.scene input{margin-top:6px;font-size:13px}
+a{color:var(--gold)}
+</style>
+</head>
+<body>
+<main>
+<h1>Walow Reels</h1>
+<p class="sub">اكتب فكرة.. وخذ فيديو قصير</p>
+
+<details class="card" id="keys">
+  <summary>المفاتيح (مرة واحدة)</summary>
+  <label>مفتاح Gemini — من <a href="https://aistudio.google.com/apikey" target="_blank">AI Studio</a></label>
+  <input id="gKey" class="ltr" type="password" autocomplete="off">
+  <label>مفتاح Pexels (اختياري) — من <a href="https://www.pexels.com/api/" target="_blank">Pexels API</a></label>
+  <input id="pKey" class="ltr" type="password" autocomplete="off">
+  <label>المفاتيح تبقى في متصفحك فقط. لا تكتبها داخل الكود ولا ترفعها على GitHub.</label>
+</details>
+
+<div class="card">
+  <label>فكرة الفيديو</label>
+  <textarea id="topic" rows="2" placeholder="مثال: خمس حقائق مدهشة عن الفضاء"></textarea>
+  <div class="row">
+    <div><label>المدة</label><select id="dur"><option value="30">30 ثانية</option><option value="45">45 ثانية</option><option value="60">60 ثانية</option></select></div>
+    <div><label>اللغة</label><select id="lang"><option value="العربية الفصحى">عربي</option><option value="اللهجة العراقية">عراقي</option><option value="Kurdish (Sorani)">كوردي</option><option value="English">English</option></select></div>
+  </div>
+  <div class="row">
+    <div><label>الصوت</label><select id="voice"><option value="Charon">رجل هادئ</option><option value="Puck">رجل حماسي</option><option value="Kore">امرأة واضحة</option><option value="Aoede">امرأة لطيفة</option></select></div>
+    <div><label>لون الترجمة</label><select id="color"><option value="#f5c542">ذهبي</option><option value="#ffffff">أبيض</option><option value="#4de1ff">سماوي</option></select></div>
+  </div>
+  <label>موسيقى خلفية من تلفونك (اختياري)</label>
+  <input id="music" type="file" accept="audio/*">
+  <button id="writeBtn">1. اكتب النص</button>
+</div>
+
+<div class="card hide" id="scriptCard">
+  <summary>راجع النص وعدّله</summary>
+  <div id="scenes"></div>
+  <button id="makeBtn">2. اصنع الفيديو</button>
+</div>
+
+<div id="status" role="status"></div>
+<canvas id="cv" width="720" height="1280" class="hide"></canvas>
+<div id="result" class="hide">
+  <video class="out" id="out" controls playsinline></video>
+  <a class="btn" id="dl">تنزيل الفيديو</a>
+  <button class="ghost" id="share">مشاركة</button>
+</div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// أسماء الموديلات: إذا فشل الأول نجرب التالي
+const TEXT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+const TTS_MODELS  = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+
+/* ---------- حفظ المفاتيح ---------- */
+for (const id of ["gKey", "pKey"]) {
+  try { $(id).value = localStorage.getItem("wr_" + id) || ""; } catch (e) {}
+  $(id).addEventListener("input", () => { try { localStorage.setItem("wr_" + id, $(id).value.trim()); } catch (e) {} });
+}
+if (!$("gKey").value) $("keys").open = true;
+
+function say(msg, isErr) { $("status").textContent = msg; $("status").className = isErr ? "err" : ""; }
+
+/* ---------- طلب Gemini ---------- */
+async function gemini(models, body) {
+  const key = $("gKey").value.trim();
+  if (!key) { $("keys").open = true; throw new Error("ضع مفتاح Gemini أولاً"); }
+  let last;
+  for (const m of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) return j.candidates?.[0]?.content?.parts || [];
+    last = new Error(r.status === 429 ? "وصلت حد الاستخدام المجاني، انتظر قليلاً" : (j.error?.message || "خطأ " + r.status));
+    if (![404, 429, 500, 503].includes(r.status)) break;
+  }
+  throw last;
+}
+
+/* ---------- الخطوة 1: كتابة النص ---------- */
+$("writeBtn").onclick = async () => {
+  const topic = $("topic").value.trim();
+  if (!topic) return say("اكتب فكرة الفيديو", true);
+  $("writeBtn").disabled = true;
+  say("أكتب النص...");
+  try {
+    const sec = +$("dur").value;
+    const prompt = `Write a voice-over script for a vertical short video of about ${sec} seconds.
+Topic: ${topic}
+Language of narration: ${$("lang").value}
+Return JSON only: {"scenes":[{"text":"one or two short spoken sentences","query":"2-3 English words to search stock video"}]}
+Use ${Math.round(sec / 7)} scenes, about ${Math.round(sec * 2.2)} words total. Strong hook first. No emojis, no hashtags. Do not invent facts.`;
+    const parts = await gemini(TEXT_MODELS, {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: "application/json" }
+    });
+    const raw = parts.filter(p => !p.thought).map(p => p.text || "").join("").replace(/```json|```/g, "").trim();
+    const scenes = JSON.parse(raw).scenes;
+    if (!scenes?.length) throw new Error("لم يرجع نص، حاول مرة ثانية");
+    showScenes(scenes);
+    say("راجع النص (خاصة المعلومات) ثم اضغط الخطوة 2");
+  } catch (e) { say(e.message, true); }
+  $("writeBtn").disabled = false;
+};
+
+function showScenes(scenes) {
+  $("scenes").innerHTML = "";
+  scenes.forEach((s, i) => {
+    const d = document.createElement("div");
+    d.className = "scene";
+    const l = document.createElement("label"); l.textContent = "مشهد " + (i + 1);
+    const t = document.createElement("textarea"); t.rows = 3; t.value = s.text || ""; t.dir = "auto";
+    const q = document.createElement("input"); q.className = "ltr"; q.value = s.query || "";
+    d.append(l, t, q);
+    $("scenes").append(d);
+  });
+  $("scriptCard").classList.remove("hide");
+}
+
+/* ---------- الصوت ---------- */
+function b64ToBytes(b64) {
+  const s = atob(b64), a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  return a;
+}
+async function makeVoice(ac, text) {
+  const parts = await gemini(TTS_MODELS, {
+    contents: [{ parts: [{ text }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: $("voice").value } } }
+    }
+  });
+  const d = parts.find(p => p.inlineData)?.inlineData;
+  if (!d) throw new Error("لم يرجع صوت، حاول مرة ثانية");
+  const bytes = b64ToBytes(d.data);
+  // WAV يبدأ بكلمة RIFF، وإلا فهو PCM خام 24kHz
+  if (String.fromCharCode(...bytes.slice(0, 4)) === "RIFF") return ac.decodeAudioData(bytes.buffer);
+  const view = new DataView(bytes.buffer), n = bytes.length >> 1;
+  const buf = ac.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+  return buf;
+}
+
+/* ---------- المقاطع من Pexels ---------- */
+async function getClip(query, used) {
+  const key = $("pKey").value.trim();
+  if (!key || !query) return null;
+  try {
+    const r = await fetch(`https://api.pexels.com/videos/search?orientation=portrait&per_page=8&query=${encodeURIComponent(query)}`,
+      { headers: { Authorization: key } });
+    if (!r.ok) return null;
+    const list = (await r.json()).videos || [];
+    const vid = list.find(v => !used.has(v.id)) || list[0];
+    if (!vid) return null;
+    used.add(vid.id);
+    // أقرب ملف mp4 لعرض 720
+    const file = vid.video_files.filter(f => f.file_type === "video/mp4")
+      .sort((a, b) => Math.abs(a.width - 720) - Math.abs(b.width - 720))[0];
+    const blob = await (await fetch(file.link)).blob();
+    const el = document.createElement("video");
+    el.muted = true; el.loop = true; el.playsInline = true; el.preload = "auto";
+    el.src = URL.createObjectURL(blob);
+    await new Promise((ok, no) => { el.onloadeddata = ok; el.onerror = no; setTimeout(no, 15000); el.load(); });
+    return el;
+  } catch (e) { return null; }
+}
+
+/* ---------- الرسم ---------- */
+const cv = $("cv"), cx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const HUES = [[36, 20], [210, 260], [160, 200], [330, 270]];
+
+function drawBg(clip, i, p) {
+  if (clip && clip.videoWidth) {
+    const scale = Math.max(W / clip.videoWidth, H / clip.videoHeight) * (1 + p * 0.08); // تقريب بطيء
+    const w = clip.videoWidth * scale, h = clip.videoHeight * scale;
+    cx.drawImage(clip, (W - w) / 2, (H - h) / 2, w, h);
+  } else {
+    const [a, b] = HUES[i % HUES.length];
+    const g = cx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${a},60%,22%)`); g.addColorStop(1, `hsl(${b},60%,8%)`);
+    cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+    cx.fillStyle = "rgba(255,255,255,.07)";
+    for (let k = 0; k < 14; k++) {
+      cx.beginPath();
+      cx.arc((k * 137) % W, (H + (k * 211) % H - p * 300) % H, 8 + (k % 5) * 9, 0, 7);
+      cx.fill();
+    }
+  }
+  cx.fillStyle = "rgba(0,0,0,.28)"; cx.fillRect(0, 0, W, H);
+}
+
+function drawCaption(text) {
+  cx.font = '900 58px system-ui,"Noto Sans Arabic",sans-serif';
+  cx.textAlign = "center"; cx.textBaseline = "middle";
+  cx.direction = /[\u0600-\u06FF]/.test(text) ? "rtl" : "ltr";
+  const lines = [""];
+  for (const w of text.split(" ")) {
+    const t = (lines[lines.length - 1] + " " + w).trim();
+    if (cx.measureText(t).width > W - 110 && lines[lines.length - 1]) lines.push(w);
+    else lines[lines.length - 1] = t;
+  }
+  cx.lineJoin = "round"; cx.lineWidth = 12; cx.strokeStyle = "#000"; cx.fillStyle = $("color").value;
+  lines.forEach((l, i) => {
+    const y = H * 0.68 + (i - (lines.length - 1) / 2) * 88;
+    cx.strokeText(l, W / 2, y, W - 60); cx.fillText(l, W / 2, y, W - 60);
+  });
+}
+
+// توزيع الوقت على المشاهد والترجمة حسب طول النص
+function timeline(texts, total) {
+  const chars = texts.reduce((n, t) => n + t.length, 0);
+  let at = 0;
+  const scenes = [], caps = [];
+  texts.forEach(t => {
+    const len = total * t.length / chars;
+    scenes.push({ start: at, end: at + len });
+    const words = t.split(/\s+/), groups = [];
+    for (let i = 0; i < words.length; i += 4) groups.push(words.slice(i, i + 4).join(" "));
+    const gc = groups.reduce((n, g) => n + g.length, 0);
+    let c = at;
+    groups.forEach(g => { const d = len * g.length / gc; caps.push({ start: c, end: c + d, text: g }); c += d; });
+    at += len;
+  });
+  return { scenes, caps };
+}
+
+/* ---------- الخطوة 2: صناعة الفيديو ---------- */
+let videoFile = null, videoURL = null;
+
+$("makeBtn").onclick = async () => {
+  const rows = [...document.querySelectorAll(".scene")]
+    .map(d => ({ text: d.querySelector("textarea").value.trim(), query: d.querySelector("input").value.trim() }))
+    .filter(r => r.text);
+  if (!rows.length) return say("النص فارغ", true);
+  if (!window.MediaRecorder || !cv.captureStream) return say("متصفحك لا يدعم التسجيل، استخدم Chrome", true);
+
+  // لازم ينشأ مباشرة بعد ضغطة المستخدم
+  const ac = new AudioContext();
+  ac.resume();
+  $("makeBtn").disabled = $("writeBtn").disabled = true;
+  $("result").classList.add("hide");
+  let lock, clips = [];
+  try {
+    say("أولّد الصوت...");
+    const voice = await makeVoice(ac, rows.map(r => r.text).join("\n"));
+
+    const used = new Set();
+    for (let i = 0; i < rows.length; i++) {
+      say(`أجهّز المقاطع ${i + 1}/${rows.length}...`);
+      clips.push(await getClip(rows[i].query, used));
+    }
+    const missing = clips.filter(c => !c).length;
+
+    let music = null;
+    const mf = $("music").files[0];
+    if (mf) music = await ac.decodeAudioData(await mf.arrayBuffer());
+
+    const dest = ac.createMediaStreamDestination();
+    const vSrc = ac.createBufferSource(); vSrc.buffer = voice; vSrc.connect(dest); vSrc.connect(ac.destination);
+    let mSrc = null;
+    if (music) {
+      mSrc = ac.createBufferSource(); mSrc.buffer = music; mSrc.loop = true;
+      const gain = ac.createGain(); gain.gain.value = 0.12;
+      mSrc.connect(gain); gain.connect(dest); gain.connect(ac.destination);
+    }
+
+    const total = voice.duration + 0.6;
+    const tl = timeline(rows.map(r => r.text), voice.duration);
+    cv.classList.remove("hide");
+    cv.scrollIntoView({ behavior: "smooth", block: "center" });
+    drawBg(clips[0], 0, 0);
+
+    const stream = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    const type = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/webm;codecs=vp8,opus", "video/webm"]
+      .find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 4000000 });
+    const chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    const stopped = new Promise(ok => rec.onstop = ok);
+
+    try { lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
+    await ac.resume();
+    let interrupted = false;
+    const onHide = () => { if (document.hidden) interrupted = true; };
+    document.addEventListener("visibilitychange", onHide);
+
+    rec.start(1000);
+    const t0 = ac.currentTime;
+    vSrc.start(); mSrc?.start();
+    let cur = -1;
+    await new Promise(done => {
+      (function frame() {
+        const t = ac.currentTime - t0;
+        if (t >= total || interrupted) return done();
+        let i = tl.scenes.findIndex(s => t < s.end);
+        if (i < 0) i = rows.length - 1;
+        if (i !== cur) { clips[cur]?.pause(); cur = i; clips[i]?.play().catch(() => {}); }
+        const s = tl.scenes[i];
+        drawBg(clips[i], i, Math.min(1, (t - s.start) / (s.end - s.start)));
+        const cap = tl.caps.find(c => t >= c.start && t < c.end);
+        if (cap) drawCaption(cap.text);
+        cx.fillStyle = $("color").value; cx.fillRect(0, H - 10, W * t / total, 10);
+        say(`أسجّل الفيديو ${Math.round(t / total * 100)}% — لا تطلع من الصفحة`);
+        requestAnimationFrame(frame);
+      })();
+      // لو طلع المستخدم من الصفحة يتوقف الرسم، فنوقف الانتظار
+      document.addEventListener("visibilitychange", () => document.hidden && done(), { once: true });
+    });
+    rec.stop(); await stopped;
+    document.removeEventListener("visibilitychange", onHide);
+    try { vSrc.stop(); mSrc?.stop(); } catch (e) {}
+    if (interrupted) throw new Error("توقف التسجيل لأنك خرجت من الصفحة. اضغط الخطوة 2 مرة ثانية");
+
+    const ext = type.startsWith("video/mp4") ? "mp4" : "webm";
+    const blob = new Blob(chunks, { type: type.split(";")[0] });
+    videoFile = new File([blob], `walow-reels-${Date.now()}.${ext}`, { type: blob.type });
+    if (videoURL) URL.revokeObjectURL(videoURL);
+    videoURL = URL.createObjectURL(blob);
+    $("out").src = videoURL;
+    $("dl").href = videoURL; $("dl").download = videoFile.name;
+    cv.classList.add("hide");
+    $("result").classList.remove("hide");
+    say("جاهز ✅" + (missing ? `\n${missing} مشهد بخلفية ملونة (لا يوجد مقطع أو مفتاح Pexels)` : ""));
+  } catch (e) {
+    cv.classList.add("hide");
+    say(e.message || "صار خطأ", true);
+  }
+  clips.forEach(c => { if (c) { c.pause(); URL.revokeObjectURL(c.src); } });
+  lock?.release();
+  ac.close();
+  $("makeBtn").disabled = $("writeBtn").disabled = false;
+};
+
+$("share").onclick = async () => {
+  if (videoFile && navigator.canShare?.({ files: [videoFile] })) {
+    try { await navigator.share({ files: [videoFile] }); } catch (e) {}
+  } else say("المشاركة غير مدعومة هنا، استخدم زر التنزيل");
+};
+</script>
+</body>
+</html>
